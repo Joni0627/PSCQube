@@ -536,6 +536,26 @@ export function mapSupabaseRowToClient(tableName: string, dbRow: any): any {
     });
   }
 
+  if (upperTable === "PARAMETROS_BALANZAV2") {
+    const numericFields = [
+      "baseTolerance",
+      "biasPercentage",
+      "rangePercentage",
+      "scaleDivision",
+      "defaultPatternWeight",
+      "positiveBiasTolerance",
+      "negativeBiasTolerance",
+      "positiveRangeTolerance",
+      "negativeRangeTolerance"
+    ];
+    numericFields.forEach(f => {
+      if (clientObj[f] !== undefined && clientObj[f] !== null && clientObj[f] !== "") {
+        const parsed = Number(clientObj[f]);
+        if (!isNaN(parsed)) clientObj[f] = parsed;
+      }
+    });
+  }
+
   if (upperTable === "CLASISFICACION_PALLETSV2") {
     if (clientObj.quantity !== undefined) clientObj.quantity = Number(clientObj.quantity) || 0;
   }

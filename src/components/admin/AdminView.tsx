@@ -798,36 +798,74 @@ export default function AdminView({
 
   const scaleParameterColumns: Column<any>[] = [
     {
-      header: "Tolerancia Positiva BIAS",
-      accessor: (row) => (
-        <span className="font-mono font-bold text-emerald-500">
-          +{Number(Math.abs(row.positiveBiasTolerance ?? row.tolerancia_positiva_bias ?? 0.02)).toFixed(2)}
-        </span>
-      ),
+      header: "Patrón (P)",
+      accessor: (row) => {
+        const val = Number(row.defaultPatternWeight ?? row.peso_patron_default ?? 30);
+        return <span className="font-mono font-bold text-text-main">{val.toFixed(2)} kg</span>;
+      },
     },
     {
-      header: "Tolerancia Negativa BIAS",
-      accessor: (row) => (
-        <span className="font-mono font-bold text-red-500">
-          -{Number(Math.abs(row.negativeBiasTolerance ?? row.tolerancia_negativa_bias ?? 0.02)).toFixed(2)}
-        </span>
-      ),
+      header: "Tolerancia (T)",
+      accessor: (row) => {
+        const val = Number(row.baseTolerance ?? row.tolerancia_base ?? 1.8);
+        return <span className="font-mono font-bold text-primary dark:text-white">{val.toFixed(2)} kg</span>;
+      },
     },
     {
-      header: "Tolerancia Positiva Rango",
-      accessor: (row) => (
-        <span className="font-mono font-bold text-emerald-500">
-          +{Number(Math.abs(row.positiveRangeTolerance ?? row.tolerancia_positiva_rango ?? 0.01)).toFixed(2)}
-        </span>
-      ),
+      header: "BIAS (% / Límite)",
+      accessor: (row) => {
+        const baseT = row.baseTolerance ?? row.tolerancia_base;
+        const pct = row.biasPercentage ?? row.porcentaje_bias;
+        const hasFormula = baseT !== undefined && baseT !== null && pct !== undefined && pct !== null;
+        const limit = hasFormula
+          ? Math.abs(Number(baseT)) * (Math.abs(Number(pct)) / 100)
+          : Math.abs(Number(row.positiveBiasTolerance ?? row.tolerancia_positiva_bias ?? 0.18));
+        return (
+          <div className="flex flex-col">
+            <span className="font-mono font-bold text-emerald-500">
+              ±{limit.toFixed(2)} kg
+            </span>
+            <span className="text-[10px] text-text-muted">
+              {hasFormula ? `${Number(pct)}% de T` : "Límite fijo"}
+            </span>
+          </div>
+        );
+      },
     },
     {
-      header: "Tolerancia Negativa Rango",
-      accessor: (row) => (
-        <span className="font-mono font-bold text-red-500">
-          -{Number(Math.abs(row.negativeRangeTolerance ?? row.tolerancia_negativa_rango ?? 0.01)).toFixed(2)}
-        </span>
-      ),
+      header: "Rango (% / Límite)",
+      accessor: (row) => {
+        const baseT = row.baseTolerance ?? row.tolerancia_base;
+        const pct = row.rangePercentage ?? row.porcentaje_rango;
+        const div = Number(row.scaleDivision ?? row.division_escala ?? 0);
+        const hasFormula = baseT !== undefined && baseT !== null && pct !== undefined && pct !== null;
+        const theoretical = hasFormula
+          ? Math.abs(Number(baseT)) * (Math.abs(Number(pct)) / 100)
+          : Math.abs(Number(row.positiveRangeTolerance ?? row.tolerancia_positiva_rango ?? 0.09));
+        const operational = div > 0 ? Math.max(theoretical, 2 * div) : theoretical;
+        return (
+          <div className="flex flex-col">
+            <span className="font-mono font-bold text-emerald-500">
+              ≤ {operational.toFixed(2)} kg
+            </span>
+            <span className="text-[10px] text-text-muted">
+              {hasFormula ? `${Number(pct)}% de T` : "Límite fijo"}
+              {div > 0 && 2 * div > theoretical ? ` (2d aplicado)` : ""}
+            </span>
+          </div>
+        );
+      },
+    },
+    {
+      header: "Div. Escala (d)",
+      accessor: (row) => {
+        const div = Number(row.scaleDivision ?? row.division_escala ?? 0);
+        return (
+          <span className="font-mono text-xs text-text-muted">
+            {div > 0 ? `${div.toFixed(2)} kg (${Math.round(div * 1000)} g)` : "No aplica"}
+          </span>
+        );
+      },
     },
     actionsColumn(),
   ];

@@ -34,14 +34,24 @@ export function MasterFormModal({ type, item, onClose, onSave, masters, currentU
     if (item) return item;
     if (type === "CONTROLES_BALANZAS" || type === "PARAMETROS_BALANZA") {
       return {
-        positiveBiasTolerance: 0.02,
-        negativeBiasTolerance: -0.02,
-        positiveRangeTolerance: 0.01,
-        negativeRangeTolerance: -0.01,
-        tolerancia_positiva_bias: 0.02,
-        tolerancia_negativa_bias: -0.02,
-        tolerancia_positiva_rango: 0.01,
-        tolerancia_negativa_rango: -0.01
+        baseTolerance: 1.8,
+        biasPercentage: 10,
+        rangePercentage: 5,
+        scaleDivision: 0.05,
+        defaultPatternWeight: 30,
+        tolerancia_base: 1.8,
+        porcentaje_bias: 10,
+        porcentaje_rango: 5,
+        division_escala: 0.05,
+        peso_patron_default: 30,
+        positiveBiasTolerance: 0.18,
+        negativeBiasTolerance: -0.18,
+        positiveRangeTolerance: 0.10,
+        negativeRangeTolerance: -0.10,
+        tolerancia_positiva_bias: 0.18,
+        tolerancia_negativa_bias: -0.18,
+        tolerancia_positiva_rango: 0.10,
+        tolerancia_negativa_rango: -0.10
       };
     }
     return {
@@ -113,6 +123,7 @@ export function MasterFormModal({ type, item, onClose, onSave, masters, currentU
 
     if (type === "CONTROLES_BALANZAS" || type === "PARAMETROS_BALANZA") {
       const parseNum = (val: any, def: number) => {
+        if (val === undefined || val === null || val === '') return def;
         if (typeof val === 'number') return isNaN(val) ? def : val;
         if (typeof val === 'string') {
           const parsed = parseFloat(val.replace(',', '.').trim());
@@ -121,13 +132,35 @@ export function MasterFormModal({ type, item, onClose, onSave, masters, currentU
         return def;
       };
 
-      const ensurePositive = (num: number) => Math.abs(num);
-      const ensureNegative = (num: number) => -Math.abs(num);
+      const round4 = (num: number) => Math.round(num * 10000) / 10000;
 
-      finalData.positiveBiasTolerance = ensurePositive(parseNum(finalData.positiveBiasTolerance ?? finalData.tolerancia_positiva_bias, 0.02));
-      finalData.negativeBiasTolerance = ensureNegative(parseNum(finalData.negativeBiasTolerance ?? finalData.tolerancia_negativa_bias, -0.02));
-      finalData.positiveRangeTolerance = ensurePositive(parseNum(finalData.positiveRangeTolerance ?? finalData.tolerancia_positiva_rango, 0.01));
-      finalData.negativeRangeTolerance = ensureNegative(parseNum(finalData.negativeRangeTolerance ?? finalData.tolerancia_negativa_rango, -0.01));
+      const baseTol = Math.abs(parseNum(finalData.baseTolerance ?? finalData.tolerancia_base, 1.8));
+      const biasPct = Math.abs(parseNum(finalData.biasPercentage ?? finalData.porcentaje_bias, 10));
+      const rangePct = Math.abs(parseNum(finalData.rangePercentage ?? finalData.porcentaje_rango, 5));
+      const scaleDiv = Math.abs(parseNum(finalData.scaleDivision ?? finalData.division_escala, 0));
+      const defPattern = Math.abs(parseNum(finalData.defaultPatternWeight ?? finalData.peso_patron_default, 30));
+
+      const biasLimit = round4(baseTol * (biasPct / 100));
+      const theoreticalRangeLimit = round4(baseTol * (rangePct / 100));
+      const operationalRangeLimit = scaleDiv > 0 ? Math.max(theoreticalRangeLimit, round4(2 * scaleDiv)) : theoreticalRangeLimit;
+
+      finalData.baseTolerance = baseTol;
+      finalData.biasPercentage = biasPct;
+      finalData.rangePercentage = rangePct;
+      finalData.scaleDivision = scaleDiv;
+      finalData.defaultPatternWeight = defPattern;
+
+      finalData.tolerancia_base = baseTol;
+      finalData.porcentaje_bias = biasPct;
+      finalData.porcentaje_rango = rangePct;
+      finalData.division_escala = scaleDiv;
+      finalData.peso_patron_default = defPattern;
+
+      // Sync calculated absolute limits for compatibility
+      finalData.positiveBiasTolerance = biasLimit;
+      finalData.negativeBiasTolerance = -biasLimit;
+      finalData.positiveRangeTolerance = operationalRangeLimit;
+      finalData.negativeRangeTolerance = -operationalRangeLimit;
 
       finalData.tolerancia_positiva_bias = finalData.positiveBiasTolerance;
       finalData.tolerancia_negativa_bias = finalData.negativeBiasTolerance;
@@ -152,12 +185,22 @@ export function MasterFormModal({ type, item, onClose, onSave, masters, currentU
         usuario_dni: activeUser.dni || 'ADMIN',
         usuario_nombre: activeUser.name || 'Administrador',
         valores_anteriores: {
-          tolerancia_positiva_bias: item?.positiveBiasTolerance ?? item?.tolerancia_positiva_bias ?? 0.02,
-          tolerancia_negativa_bias: item?.negativeBiasTolerance ?? item?.tolerancia_negativa_bias ?? -0.02,
-          tolerancia_positiva_rango: item?.positiveRangeTolerance ?? item?.tolerancia_positiva_rango ?? 0.01,
-          tolerancia_negativa_rango: item?.negativeRangeTolerance ?? item?.tolerancia_negativa_rango ?? -0.01
+          tolerancia_base: item?.baseTolerance ?? item?.tolerancia_base ?? 1.8,
+          porcentaje_bias: item?.biasPercentage ?? item?.porcentaje_bias ?? 10,
+          porcentaje_rango: item?.rangePercentage ?? item?.porcentaje_rango ?? 5,
+          division_escala: item?.scaleDivision ?? item?.division_escala ?? 0,
+          peso_patron_default: item?.defaultPatternWeight ?? item?.peso_patron_default ?? 30,
+          tolerancia_positiva_bias: item?.positiveBiasTolerance ?? item?.tolerancia_positiva_bias ?? 0.18,
+          tolerancia_negativa_bias: item?.negativeBiasTolerance ?? item?.tolerancia_negativa_bias ?? -0.18,
+          tolerancia_positiva_rango: item?.positiveRangeTolerance ?? item?.tolerancia_positiva_rango ?? 0.09,
+          tolerancia_negativa_rango: item?.negativeRangeTolerance ?? item?.tolerancia_negativa_rango ?? -0.09
         },
         valores_nuevos: {
+          tolerancia_base: finalData.baseTolerance,
+          porcentaje_bias: finalData.biasPercentage,
+          porcentaje_rango: finalData.rangePercentage,
+          division_escala: finalData.scaleDivision,
+          peso_patron_default: finalData.defaultPatternWeight,
           tolerancia_positiva_bias: finalData.positiveBiasTolerance,
           tolerancia_negativa_bias: finalData.negativeBiasTolerance,
           tolerancia_positiva_rango: finalData.positiveRangeTolerance,
@@ -1210,70 +1253,129 @@ export function MasterFormModal({ type, item, onClose, onSave, masters, currentU
                 </>
               )}
 
-              {(type === "CONTROLES_BALANZAS" || type === "PARAMETROS_BALANZA") && (
-                <>
-                  <div className="md:col-span-1">
-                    <GlassInput
-                      type="text"
-                      inputMode="decimal"
-                      label="Tolerancia Positiva BIAS"
-                      value={formData.positiveBiasTolerance ?? formData.tolerancia_positiva_bias ?? 0.02}
-                      onChange={(e: any) => {
-                        const val = e.target.value.replace(',', '.');
-                        if (val === '' || /^-?\d*\.?\d*$/.test(val)) {
-                          setFormData({ ...formData, positiveBiasTolerance: val, tolerancia_positiva_bias: val });
-                        }
-                      }}
-                      required
-                    />
-                  </div>
-                  <div className="md:col-span-1">
-                    <GlassInput
-                      type="text"
-                      inputMode="decimal"
-                      label="Tolerancia Negativa BIAS"
-                      value={formData.negativeBiasTolerance ?? formData.tolerancia_negativa_bias ?? -0.02}
-                      onChange={(e: any) => {
-                        const val = e.target.value.replace(',', '.');
-                        if (val === '' || val === '-' || /^-?\d*\.?\d*$/.test(val)) {
-                          setFormData({ ...formData, negativeBiasTolerance: val, tolerancia_negativa_bias: val });
-                        }
-                      }}
-                      required
-                    />
-                  </div>
-                  <div className="md:col-span-1">
-                    <GlassInput
-                      type="text"
-                      inputMode="decimal"
-                      label="Tolerancia Positiva Rango"
-                      value={formData.positiveRangeTolerance ?? formData.tolerancia_positiva_rango ?? 0.01}
-                      onChange={(e: any) => {
-                        const val = e.target.value.replace(',', '.');
-                        if (val === '' || /^-?\d*\.?\d*$/.test(val)) {
-                          setFormData({ ...formData, positiveRangeTolerance: val, tolerancia_positiva_rango: val });
-                        }
-                      }}
-                      required
-                    />
-                  </div>
-                  <div className="md:col-span-1">
-                    <GlassInput
-                      type="text"
-                      inputMode="decimal"
-                      label="Tolerancia Negativa Rango"
-                      value={formData.negativeRangeTolerance ?? formData.tolerancia_negativa_rango ?? -0.01}
-                      onChange={(e: any) => {
-                        const val = e.target.value.replace(',', '.');
-                        if (val === '' || val === '-' || /^-?\d*\.?\d*$/.test(val)) {
-                          setFormData({ ...formData, negativeRangeTolerance: val, tolerancia_negativa_rango: val });
-                        }
-                      }}
-                      required
-                    />
-                  </div>
-                </>
-              )}
+              {(type === "CONTROLES_BALANZAS" || type === "PARAMETROS_BALANZA") && (() => {
+                const toNum = (v: any, def: number) => {
+                  if (v === undefined || v === null || v === '') return def;
+                  const n = parseFloat(String(v).replace(',', '.'));
+                  return isNaN(n) ? def : Math.abs(n);
+                };
+                const tVal = toNum(formData.baseTolerance ?? formData.tolerancia_base, 1.8);
+                const biasPctVal = toNum(formData.biasPercentage ?? formData.porcentaje_bias, 10);
+                const rangePctVal = toNum(formData.rangePercentage ?? formData.porcentaje_rango, 5);
+                const divVal = toNum(formData.scaleDivision ?? formData.division_escala, 0);
+                const calcBias = Math.round(tVal * (biasPctVal / 100) * 10000) / 10000;
+                const calcRange = Math.round(tVal * (rangePctVal / 100) * 10000) / 10000;
+                const twoD = Math.round(2 * divVal * 10000) / 10000;
+                const effRange = divVal > 0 ? Math.max(calcRange, twoD) : calcRange;
+                const usesOperationalFloor = divVal > 0 && twoD > calcRange;
+
+                return (
+                  <>
+                    <div className="md:col-span-1">
+                      <GlassInput
+                        type="text"
+                        inputMode="decimal"
+                        label="Tolerancia Base T (kg)"
+                        value={formData.baseTolerance ?? formData.tolerancia_base ?? 1.8}
+                        onChange={(e: any) => {
+                          const val = e.target.value.replace(',', '.');
+                          if (val === '' || /^\d*\.?\d*$/.test(val)) {
+                            setFormData({ ...formData, baseTolerance: val, tolerancia_base: val });
+                          }
+                        }}
+                        required
+                      />
+                    </div>
+                    <div className="md:col-span-1">
+                      <GlassInput
+                        type="text"
+                        inputMode="decimal"
+                        label="Peso Patrón Nominal P (kg)"
+                        value={formData.defaultPatternWeight ?? formData.peso_patron_default ?? 30}
+                        onChange={(e: any) => {
+                          const val = e.target.value.replace(',', '.');
+                          if (val === '' || /^\d*\.?\d*$/.test(val)) {
+                            setFormData({ ...formData, defaultPatternWeight: val, peso_patron_default: val });
+                          }
+                        }}
+                        required
+                      />
+                    </div>
+                    <div className="md:col-span-1">
+                      <GlassInput
+                        type="text"
+                        inputMode="decimal"
+                        label="% Límite BIAS (% de T)"
+                        value={formData.biasPercentage ?? formData.porcentaje_bias ?? 10}
+                        onChange={(e: any) => {
+                          const val = e.target.value.replace(',', '.');
+                          if (val === '' || /^\d*\.?\d*$/.test(val)) {
+                            setFormData({ ...formData, biasPercentage: val, porcentaje_bias: val });
+                          }
+                        }}
+                        required
+                      />
+                    </div>
+                    <div className="md:col-span-1">
+                      <GlassInput
+                        type="text"
+                        inputMode="decimal"
+                        label="% Límite Rango (% de T)"
+                        value={formData.rangePercentage ?? formData.porcentaje_rango ?? 5}
+                        onChange={(e: any) => {
+                          const val = e.target.value.replace(',', '.');
+                          if (val === '' || /^\d*\.?\d*$/.test(val)) {
+                            setFormData({ ...formData, rangePercentage: val, porcentaje_rango: val });
+                          }
+                        }}
+                        required
+                      />
+                    </div>
+                    <div className="md:col-span-2">
+                      <GlassInput
+                        type="text"
+                        inputMode="decimal"
+                        label="División de Escala d (kg) — opcional (ej. 0.05 para 50 g)"
+                        value={formData.scaleDivision ?? formData.division_escala ?? 0}
+                        onChange={(e: any) => {
+                          const val = e.target.value.replace(',', '.');
+                          if (val === '' || /^\d*\.?\d*$/.test(val)) {
+                            setFormData({ ...formData, scaleDivision: val, division_escala: val });
+                          }
+                        }}
+                      />
+                      <p className="text-[10px] text-text-muted mt-1">
+                        Si d &gt; 0 (ej. 0.05 kg = 50 g), el límite operativo de Rango adopta como mínimo 2d (0.10 kg) para evitar rechazos por redondeo digital. Dejar en 0 para usar solo el % de T.
+                      </p>
+                    </div>
+
+                    <div className="md:col-span-2 p-3.5 rounded-xl bg-primary/5 border border-primary/20 dark:bg-white/5 dark:border-white/15 space-y-2">
+                      <div className="text-[10px] font-bold uppercase tracking-wider text-primary dark:text-white">
+                        Límites Calculados Automáticamente
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                        <div className="bg-bg/60 rounded-lg p-2.5 border border-border">
+                          <div className="text-[10px] uppercase text-text-muted font-bold">Límite BIAS (|Bi| ≤ {biasPctVal}% de T)</div>
+                          <div className="font-mono font-bold text-sm text-emerald-500 mt-0.5">
+                            ±{calcBias.toFixed(2)} kg <span className="text-[11px] text-text-muted">({Math.round(calcBias * 1000)} g)</span>
+                          </div>
+                        </div>
+                        <div className="bg-bg/60 rounded-lg p-2.5 border border-border">
+                          <div className="text-[10px] uppercase text-text-muted font-bold">Límite Rango (R ≤ {rangePctVal}% de T)</div>
+                          <div className="font-mono font-bold text-sm text-emerald-500 mt-0.5">
+                            ≤ {effRange.toFixed(2)} kg <span className="text-[11px] text-text-muted">({Math.round(effRange * 1000)} g)</span>
+                          </div>
+                          {usesOperationalFloor && (
+                            <div className="text-[10px] text-amber-500 font-semibold mt-0.5">
+                              Teórico: {calcRange.toFixed(2)} kg → Límite operativo 2d aplicado
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  </>
+                );
+              })()}
             </div>
 
             <div className="flex gap-3 pt-4">

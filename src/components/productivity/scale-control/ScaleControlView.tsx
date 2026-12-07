@@ -1,6 +1,6 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { Activity, Plus, Trash2, Save, Scale, Calendar, FilterX, RefreshCcw, Clock } from 'lucide-react';
+import { Activity, Plus, Trash2, Save, Scale, Calendar, FilterX, RefreshCcw, Clock, HelpCircle, CheckCircle2, AlertTriangle, X } from 'lucide-react';
 import { MasterData, ScaleControl, AppUser } from '../../../types';
 import { DataTable, Column, TableActions } from '../../ui/DataTable';
 import { GlassCard, GlassButton, GlassInput, GlassSelect, ConfirmModal } from '../../ui/GlassUI';
@@ -20,6 +20,7 @@ interface Props {
 
 export default function ScaleControlView({ masters, currentUser, onSave, onDelete, history, selectedShiftId, selectedDate }: Props) {
   const [isFormOpen, setIsFormOpen] = useState(false);
+  const [isHelpOpen, setIsHelpOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
 
   const canEdit = useMemo(() => {
@@ -28,22 +29,76 @@ export default function ScaleControlView({ masters, currentUser, onSave, onDelet
     return perm ? perm.level === 'EDIT' : false;
   }, [currentUser]);
 
-  // Active tolerances from scale parameters master
+  const round4 = (n: number) => Math.round(n * 10000) / 10000;
+
+  // Active tolerances from scale parameters master (Standard: T, % BIAS, % Rango, d, P)
   const activeParams = useMemo(() => {
     const param = masters.scaleParameters?.[0];
-    const parseParam = (val: any, def: number) => {
-      if (val === undefined || val === null || val === '') return def;
-      const num = Number(val);
-      return isNaN(num) ? def : num;
+    const parseOpt = (val: any): number | null => {
+      if (val === undefined || val === null || val === '') return null;
+      const num = Number(String(val).replace(',', '.'));
+      return isNaN(num) ? null : num;
     };
 
+    const rawBaseT = parseOpt(param?.baseTolerance ?? (param as any)?.tolerancia_base);
+    const rawBiasPct = parseOpt(param?.biasPercentage ?? (param as any)?.porcentaje_bias);
+    const rawRangePct = parseOpt(param?.rangePercentage ?? (param as any)?.porcentaje_rango);
+    const rawScaleDiv = parseOpt(param?.scaleDivision ?? (param as any)?.division_escala);
+    const rawDefPattern = parseOpt(param?.defaultPatternWeight ?? (param as any)?.peso_patron_default);
+
+    const legacyPosBias = parseOpt(param?.positiveBiasTolerance ?? (param as any)?.tolerancia_positiva_bias);
+    const legacyNegBias = parseOpt(param?.negativeBiasTolerance ?? (param as any)?.tolerancia_negativa_bias);
+    const legacyPosRange = parseOpt(param?.positiveRangeTolerance ?? (param as any)?.tolerancia_positiva_rango);
+
+    const baseTolerance = rawBaseT !== null ? Math.abs(rawBaseT) : 1.8;
+    const biasPercentage = rawBiasPct !== null ? Math.abs(rawBiasPct) : 10;
+    const rangePercentage = rawRangePct !== null ? Math.abs(rawRangePct) : 5;
+    const scaleDivision = rawScaleDiv !== null ? Math.abs(rawScaleDiv) : 0;
+    const defaultPatternWeight = rawDefPattern !== null && rawDefPattern > 0 ? Math.abs(rawDefPattern) : 30;
+
+    const usesFormula = rawBaseT !== null || rawBiasPct !== null || rawRangePct !== null || !param;
+
+    const positiveBiasTolerance = usesFormula
+      ? round4(baseTolerance * (biasPercentage / 100))
+      : Math.abs(legacyPosBias ?? 0.18);
+    const negativeBiasTolerance = usesFormula
+      ? -positiveBiasTolerance
+      : -Math.abs(legacyNegBias ?? positiveBiasTolerance);
+
+    const theoreticalRangeLimit = usesFormula
+      ? round4(baseTolerance * (rangePercentage / 100))
+      : Math.abs(legacyPosRange ?? 0.09);
+
+    const twoD = round4(2 * scaleDivision);
+    const operationalRangeLimit = scaleDivision > 0
+      ? Math.max(theoreticalRangeLimit, twoD)
+      : theoreticalRangeLimit;
+    const usesOperationalFloor = scaleDivision > 0 && twoD > theoreticalRangeLimit;
+
     return {
-      positiveBiasTolerance: Math.abs(parseParam(param?.positiveBiasTolerance ?? (param as any)?.tolerancia_positiva_bias, 0.02)),
-      negativeBiasTolerance: -Math.abs(parseParam(param?.negativeBiasTolerance ?? (param as any)?.tolerancia_negativa_bias, -0.02)),
-      positiveRangeTolerance: Math.abs(parseParam(param?.positiveRangeTolerance ?? (param as any)?.tolerancia_positiva_rango, 0.01)),
-      negativeRangeTolerance: -Math.abs(parseParam(param?.negativeRangeTolerance ?? (param as any)?.tolerancia_negativa_rango, -0.01))
+      baseTolerance,
+      biasPercentage,
+      rangePercentage,
+      scaleDivision,
+      defaultPatternWeight,
+      positiveBiasTolerance,
+      negativeBiasTolerance,
+      theoreticalRangeLimit,
+      operationalRangeLimit,
+      usesOperationalFloor,
+      positiveRangeTolerance: operationalRangeLimit,
+      negativeRangeTolerance: -operationalRangeLimit,
     };
   }, [masters.scaleParameters]);
+
+  const isBiasOutOfSpec = (biasVal: number) => {
+    const b = round4(biasVal);
+    return b > round4(activeParams.positiveBiasTolerance) || b < round4(activeParams.negativeBiasTolerance);
+  };
+
+  const isRangeOutOfSpec = (rangeVal: number) => {
+    return round4(rangeVal) > round4(activeParams.operationalRangeLimit);
+  };
   
   // Range for audits
   const [dateFrom, setDateFrom] = useState<string>('');
@@ -84,7 +139,7 @@ export default function ScaleControlView({ masters, currentUser, onSave, onDelet
     weight1: 0,
     weight2: 0,
     weight3: 0,
-    patternWeight: 50, // Default pattern weight
+    patternWeight: 30, // Default pattern weight from standard
     observations: ''
   });
   const [deletingId, setDeletingId] = useState<string | null>(null);
@@ -196,23 +251,25 @@ export default function ScaleControlView({ masters, currentUser, onSave, onDelet
     }
   };
 
-  // Computed fields
+  // Computed fields (Standard: X̄ = (X1+X2+X3)/3, Bi = X̄ - P, R = Xmáx - Xmín)
   const computed = useMemo(() => {
     const p1 = parseWeightNum(formData.weight1);
     const p2 = parseWeightNum(formData.weight2);
     const p3 = parseWeightNum(formData.weight3);
-    const pPatron = parseWeightNum(formData.patternWeight) || 50;
+    const pPatron = parseWeightNum(formData.patternWeight) || activeParams.defaultPatternWeight;
 
     const average = (p1 + p2 + p3) / 3;
-    const bias = pPatron - average;
+    const bias = average - pPatron;
     const range = Math.max(p1, p2, p3) - Math.min(p1, p2, p3);
+    const hasMeasurements = p1 > 0 || p2 > 0 || p3 > 0;
 
     return { 
       average: isNaN(average) ? 0 : average, 
       bias: isNaN(bias) ? 0 : bias, 
-      range: isNaN(range) ? 0 : range 
+      range: isNaN(range) ? 0 : range,
+      hasMeasurements
     };
-  }, [formData.weight1, formData.weight2, formData.weight3, formData.patternWeight]);
+  }, [formData.weight1, formData.weight2, formData.weight3, formData.patternWeight, activeParams.defaultPatternWeight]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -236,7 +293,7 @@ export default function ScaleControlView({ masters, currentUser, onSave, onDelet
       weight1: parseWeightNum(formData.weight1),
       weight2: parseWeightNum(formData.weight2),
       weight3: parseWeightNum(formData.weight3),
-      patternWeight: parseWeightNum(formData.patternWeight) || 50,
+      patternWeight: parseWeightNum(formData.patternWeight) || activeParams.defaultPatternWeight,
       average: computed.average,
       bias: computed.bias,
       range: computed.range,
@@ -259,7 +316,7 @@ export default function ScaleControlView({ masters, currentUser, onSave, onDelet
 
     setIsFormOpen(false);
     setEditingId(null);
-    setFormData({ weight1: 0, weight2: 0, weight3: 0, patternWeight: 50, observations: '' });
+    setFormData({ weight1: 0, weight2: 0, weight3: 0, patternWeight: activeParams.defaultPatternWeight, observations: '' });
   };
 
   const columns: Column<ScaleControl>[] = [
@@ -289,13 +346,13 @@ export default function ScaleControlView({ masters, currentUser, onSave, onDelet
     { 
       header: 'Bias', 
       accessor: (row) => {
-        const isBiasError = row.bias > activeParams.positiveBiasTolerance || row.bias < activeParams.negativeBiasTolerance;
+        const isBiasError = isBiasOutOfSpec(row.bias);
         return (
           <span className={cn(
             "font-mono font-bold",
             isBiasError ? "text-red-500" : "text-green-500"
           )}>
-            {row.bias.toFixed(2)}
+            {row.bias > 0 ? `+${row.bias.toFixed(2)}` : row.bias.toFixed(2)}
           </span>
         );
       }
@@ -303,13 +360,30 @@ export default function ScaleControlView({ masters, currentUser, onSave, onDelet
     { 
       header: 'Rango', 
       accessor: (row) => {
-        const isRangeError = row.range > activeParams.positiveRangeTolerance || row.range < activeParams.negativeRangeTolerance;
+        const isRangeError = isRangeOutOfSpec(row.range);
         return (
           <span className={cn(
             "font-mono font-bold",
             isRangeError ? "text-red-500" : "text-green-500"
           )}>
             {row.range.toFixed(2)}
+          </span>
+        );
+      }
+    },
+    {
+      header: 'Estado',
+      accessor: (row) => {
+        const isRejected = isBiasOutOfSpec(row.bias) || isRangeOutOfSpec(row.range);
+        return (
+          <span className={cn(
+            "inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider border",
+            isRejected
+              ? "bg-red-500/15 text-red-500 border-red-500/30"
+              : "bg-emerald-500/15 text-emerald-500 border-emerald-500/30"
+          )}>
+            {isRejected ? <AlertTriangle size={11} /> : <CheckCircle2 size={11} />}
+            {isRejected ? 'Rechazado' : 'Aprobado'}
           </span>
         );
       }
@@ -325,7 +399,7 @@ export default function ScaleControlView({ masters, currentUser, onSave, onDelet
               weight1: row.weight1 !== undefined && row.weight1 !== null ? String(row.weight1) : '',
               weight2: row.weight2 !== undefined && row.weight2 !== null ? String(row.weight2) : '',
               weight3: row.weight3 !== undefined && row.weight3 !== null ? String(row.weight3) : '',
-              patternWeight: row.patternWeight !== undefined && row.patternWeight !== null ? String(row.patternWeight) : '50',
+              patternWeight: row.patternWeight !== undefined && row.patternWeight !== null ? String(row.patternWeight) : String(activeParams.defaultPatternWeight),
               observations: row.observations || ''
             });
             setEditingId(row.id);
@@ -347,8 +421,21 @@ export default function ScaleControlView({ masters, currentUser, onSave, onDelet
             <Scale size={24} />
           </div>
           <div>
-            <h2 className="text-xl font-bold tracking-tight">Control de Balanzas</h2>
-            <p className="text-xs text-text-muted">Verificación de precisión y exactitud</p>
+            <div className="flex items-center gap-2">
+              <h2 className="text-xl font-bold tracking-tight">Control de Balanzas</h2>
+              <button
+                type="button"
+                onClick={() => setIsHelpOpen(true)}
+                title="Ver estándar de cálculo y criterios de aceptación"
+                aria-label="Ver estándar de cálculo y criterios de aceptación"
+                className="inline-flex items-center justify-center w-7 h-7 rounded-full bg-primary/10 hover:bg-primary/20 text-primary border border-primary/25 dark:bg-white/10 dark:hover:bg-white/20 dark:text-white dark:border-white/25 transition-all active:scale-95"
+              >
+                <HelpCircle size={15} />
+              </button>
+            </div>
+            <p className="text-xs text-text-muted">
+              Verificación de precisión y exactitud · Límites: |Bi| ≤ {activeParams.positiveBiasTolerance.toFixed(2)} kg · R ≤ {activeParams.operationalRangeLimit.toFixed(2)} kg
+            </p>
           </div>
         </div>
         <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 w-full md:w-auto">
@@ -400,7 +487,7 @@ export default function ScaleControlView({ masters, currentUser, onSave, onDelet
             )}
           </div>
           {canEdit && (
-            <GlassButton onClick={() => { setEditingId(null); setFormData({ hac: '', weight1: '', weight2: '', weight3: '', patternWeight: '50', observations: '' }); setIsFormOpen(true); }} className="h-10 px-4 w-full sm:w-auto justify-center">
+            <GlassButton onClick={() => { setEditingId(null); setFormData({ hac: '', weight1: '', weight2: '', weight3: '', patternWeight: String(activeParams.defaultPatternWeight), observations: '' }); setIsFormOpen(true); }} className="h-10 px-4 w-full sm:w-auto justify-center">
               <Plus size={18} /> <span className="inline ml-2">Nuevo Control</span>
             </GlassButton>
           )}
@@ -431,13 +518,24 @@ export default function ScaleControlView({ masters, currentUser, onSave, onDelet
                       <p className="text-xs text-text-muted">Ingrese o modifique los valores de pesaje y patrón</p>
                     </div>
                   </div>
-                  <button 
-                    onClick={() => { setIsFormOpen(false); setEditingId(null); }} 
-                    className="p-2 rounded-xl text-text-muted hover:text-text-main hover:bg-bg/80 transition-all active:scale-95"
-                    title="Cerrar ventana"
-                  >
-                    <Plus className="rotate-45" size={20} />
-                  </button>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setIsHelpOpen(true)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold text-primary bg-primary/10 hover:bg-primary/20 border border-primary/25 dark:text-white dark:bg-white/10 dark:hover:bg-white/20 dark:border-white/25 transition-all active:scale-95"
+                      title="Ver fórmulas y criterios del estándar"
+                    >
+                      <HelpCircle size={15} />
+                      <span className="hidden sm:inline">Estándar</span>
+                    </button>
+                    <button 
+                      onClick={() => { setIsFormOpen(false); setEditingId(null); }} 
+                      className="p-2 rounded-xl text-text-muted hover:text-text-main hover:bg-bg/80 transition-all active:scale-95"
+                      title="Cerrar ventana"
+                    >
+                      <Plus className="rotate-45" size={20} />
+                    </button>
+                  </div>
                 </div>
                 
                 <form onSubmit={handleSubmit} className="space-y-6">
@@ -504,29 +602,63 @@ export default function ScaleControlView({ masters, currentUser, onSave, onDelet
                     </div>
                     
                     <div className="bg-bg/60 p-4 rounded-xl border border-border flex flex-col justify-center">
-                      <span className="text-[10px] uppercase font-bold text-text-muted mb-1">Bias (Error)</span>
+                      <span className="text-[10px] uppercase font-bold text-text-muted mb-1">Sesgo / Bias (X̄ - P)</span>
                       {(() => {
-                        const isBiasError = computed.bias > activeParams.positiveBiasTolerance || computed.bias < activeParams.negativeBiasTolerance;
+                        const isBiasError = computed.hasMeasurements && isBiasOutOfSpec(computed.bias);
                         return (
-                          <span className={cn("text-xl font-mono font-bold", isBiasError ? "text-red-400" : "text-green-400")}>
-                            {computed.bias.toFixed(2)}
-                          </span>
+                          <>
+                            <span className={cn("text-xl font-mono font-bold", !computed.hasMeasurements ? "text-text-muted" : isBiasError ? "text-red-400" : "text-green-400")}>
+                              {computed.bias > 0 ? `+${computed.bias.toFixed(2)}` : computed.bias.toFixed(2)}
+                            </span>
+                            <span className="text-[10px] text-text-muted mt-0.5">
+                              Límite: |Bi| ≤ {activeParams.positiveBiasTolerance.toFixed(2)} kg ({activeParams.biasPercentage}% de T)
+                            </span>
+                          </>
                         );
                       })()}
                     </div>
 
                     <div className="bg-bg/60 p-4 rounded-xl border border-border flex flex-col justify-center">
-                      <span className="text-[10px] uppercase font-bold text-text-muted mb-1">Rango (Dispersión)</span>
+                      <span className="text-[10px] uppercase font-bold text-text-muted mb-1">Rango / Repetibilidad (R)</span>
                       {(() => {
-                        const isRangeError = computed.range > activeParams.positiveRangeTolerance || computed.range < activeParams.negativeRangeTolerance;
+                        const isRangeError = computed.hasMeasurements && isRangeOutOfSpec(computed.range);
                         return (
-                          <span className={cn("text-xl font-mono font-bold", isRangeError ? "text-red-400" : "text-green-400")}>
-                            {computed.range.toFixed(2)}
-                          </span>
+                          <>
+                            <span className={cn("text-xl font-mono font-bold", !computed.hasMeasurements ? "text-text-muted" : isRangeError ? "text-red-400" : "text-green-400")}>
+                              {computed.range.toFixed(2)}
+                            </span>
+                            <span className="text-[10px] text-text-muted mt-0.5">
+                              Límite: R ≤ {activeParams.operationalRangeLimit.toFixed(2)} kg ({activeParams.usesOperationalFloor ? '2d operativo' : `${activeParams.rangePercentage}% de T`})
+                            </span>
+                          </>
                         );
                       })()}
                     </div>
                   </div>
+
+                  {computed.hasMeasurements && (() => {
+                    const isRejected = isBiasOutOfSpec(computed.bias) || isRangeOutOfSpec(computed.range);
+                    return (
+                      <div className={cn(
+                        "p-3.5 rounded-xl border flex items-start gap-3",
+                        isRejected
+                          ? "bg-red-500/10 border-red-500/30 text-red-400"
+                          : "bg-emerald-500/10 border-emerald-500/30 text-emerald-400"
+                      )}>
+                        {isRejected ? <AlertTriangle size={18} className="shrink-0 mt-0.5" /> : <CheckCircle2 size={18} className="shrink-0 mt-0.5" />}
+                        <div className="text-xs leading-relaxed">
+                          <span className="font-extrabold uppercase tracking-wider">
+                            {isRejected ? 'Resultado RECHAZADO' : 'Resultado APROBADO'}
+                          </span>
+                          <p className="text-text-muted mt-0.5">
+                            {isRejected
+                              ? 'Uno o ambos parámetros superan el límite establecido. Detener la producción, notificar de inmediato al Supervisor de Expedición y solicitar calibración a Mantenimiento / Instrumental.'
+                              : `Se cumplen simultáneamente |Bi| ≤ ${activeParams.positiveBiasTolerance.toFixed(2)} kg y R ≤ ${activeParams.operationalRangeLimit.toFixed(2)} kg. La balanza queda habilitada para producir.`}
+                          </p>
+                        </div>
+                      </div>
+                    );
+                  })()}
 
                   <div className="grid grid-cols-1 md:grid-cols-3 gap-6 pt-2">
                     <div className="md:col-span-2">
@@ -605,6 +737,168 @@ export default function ScaleControlView({ masters, currentUser, onSave, onDelet
           ))}
         </div>
       )}
+
+      {/* Modal de Ayuda: Estándar de Cálculo */}
+      <AnimatePresence>
+        {isHelpOpen && (
+          <div
+            className="fixed inset-0 z-[70] flex items-center justify-center p-4 sm:p-6 bg-black/75 backdrop-blur-md overflow-y-auto"
+            onClick={() => setIsHelpOpen(false)}
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.95, y: 15 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.95, y: 15 }}
+              transition={{ duration: 0.2 }}
+              className="w-full max-w-3xl max-h-[90vh] my-auto overflow-y-auto"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <GlassCard className="p-5 sm:p-7 shadow-2xl border border-white/20 bg-surface/95 dark:bg-surface/95 space-y-5">
+                <div className="flex items-start justify-between gap-4 pb-4 border-b border-border">
+                  <div className="flex items-center gap-3">
+                    <div className="w-10 h-10 rounded-xl bg-primary/10 text-primary border border-primary/20 dark:bg-white/10 dark:text-white dark:border-white/20 flex items-center justify-center shrink-0">
+                      <HelpCircle size={20} />
+                    </div>
+                    <div>
+                      <h3 className="text-base font-extrabold uppercase tracking-wider text-text-main">
+                        Estándar de Cálculo — Control de Balanzas
+                      </h3>
+                      <p className="text-xs text-text-muted">
+                        Fórmulas, criterios de aceptación y toma de decisión vigentes
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setIsHelpOpen(false)}
+                    className="p-2 rounded-xl text-text-muted hover:text-text-main hover:bg-bg/80 transition-all active:scale-95"
+                    title="Cerrar ayuda"
+                  >
+                    <X size={18} />
+                  </button>
+                </div>
+
+                {/* Parámetros vigentes del maestro */}
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                  <div className="bg-bg/60 p-2.5 rounded-xl border border-border">
+                    <div className="text-[10px] uppercase font-bold text-text-muted">Patrón Nominal (P)</div>
+                    <div className="text-sm font-mono font-bold text-text-main">{activeParams.defaultPatternWeight.toFixed(2)} kg</div>
+                  </div>
+                  <div className="bg-bg/60 p-2.5 rounded-xl border border-border">
+                    <div className="text-[10px] uppercase font-bold text-text-muted">Tolerancia Base (T)</div>
+                    <div className="text-sm font-mono font-bold text-primary dark:text-white">{activeParams.baseTolerance.toFixed(2)} kg</div>
+                  </div>
+                  <div className="bg-bg/60 p-2.5 rounded-xl border border-border">
+                    <div className="text-[10px] uppercase font-bold text-text-muted">Criterio BIAS</div>
+                    <div className="text-sm font-mono font-bold text-emerald-500">{activeParams.biasPercentage}% de T</div>
+                  </div>
+                  <div className="bg-bg/60 p-2.5 rounded-xl border border-border">
+                    <div className="text-[10px] uppercase font-bold text-text-muted">Criterio Rango</div>
+                    <div className="text-sm font-mono font-bold text-emerald-500">{activeParams.rangePercentage}% de T</div>
+                  </div>
+                </div>
+
+                {/* Tabla del estándar */}
+                <div className="space-y-2">
+                  <p className="text-xs text-text-muted">
+                    Con las tres mediciones obtenidas (<span className="font-mono font-semibold text-text-main">X1, X2, X3</span>) se determinan los siguientes parámetros:
+                  </p>
+                  <div className="overflow-x-auto rounded-xl border border-border">
+                    <table className="w-full text-left border-collapse text-xs">
+                      <thead>
+                        <tr className="bg-primary/15 text-text-main border-b border-border">
+                          <th className="p-3 font-bold">Parámetro</th>
+                          <th className="p-3 font-bold">Fórmula</th>
+                          <th className="p-3 font-bold">Criterio de aceptación</th>
+                          <th className="p-3 font-bold">Valor límite (T = {activeParams.baseTolerance.toFixed(2)} kg)</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-border bg-bg/40">
+                        <tr>
+                          <td className="p-3 font-bold text-text-main align-top">Promedio (X̄)</td>
+                          <td className="p-3 font-mono text-text-main align-top">X̄ = (X1 + X2 + X3) / 3</td>
+                          <td className="p-3 text-text-muted align-top">Base de cálculo para el BIAS</td>
+                          <td className="p-3 text-text-main align-top">
+                            Referencia nominal: <span className="font-mono font-bold">{activeParams.defaultPatternWeight.toFixed(2)} kg</span>
+                          </td>
+                        </tr>
+                        <tr>
+                          <td className="p-3 font-bold text-text-main align-top">Sesgo / BIAS (Bi)</td>
+                          <td className="p-3 font-mono text-text-main align-top">
+                            Bi = X̄ - P
+                            <div className="text-[10px] text-text-muted font-sans mt-0.5">
+                              (siendo P = {activeParams.defaultPatternWeight.toFixed(2)} kg)
+                            </div>
+                          </td>
+                          <td className="p-3 text-text-muted align-top">
+                            Valor absoluto menor o igual al {activeParams.biasPercentage}% de la tolerancia:
+                            <div className="font-mono font-bold text-text-main mt-0.5">|Bi| ≤ {activeParams.biasPercentage}% de T</div>
+                          </td>
+                          <td className="p-3 font-mono font-bold text-emerald-500 align-top">
+                            |Bi| ≤ {activeParams.positiveBiasTolerance.toFixed(2)} kg ({Math.round(activeParams.positiveBiasTolerance * 1000)} g)
+                          </td>
+                        </tr>
+                        <tr>
+                          <td className="p-3 font-bold text-text-main align-top">Rango / Repetibilidad (R)</td>
+                          <td className="p-3 font-mono text-text-main align-top">R = Xmáx - Xmín</td>
+                          <td className="p-3 text-text-muted align-top">
+                            Menor o igual al {activeParams.rangePercentage}% de la tolerancia:
+                            <div className="font-mono font-bold text-text-main mt-0.5">R ≤ {activeParams.rangePercentage}% de T</div>
+                          </td>
+                          <td className="p-3 font-mono font-bold text-emerald-500 align-top">
+                            <div>R ≤ {activeParams.theoreticalRangeLimit.toFixed(2)} kg ({Math.round(activeParams.theoreticalRangeLimit * 1000)} g)*</div>
+                            {activeParams.usesOperationalFloor && (
+                              <div className="text-[10px] text-amber-500 font-sans font-semibold mt-1">
+                                Operativo activo (2d): ≤ {activeParams.operationalRangeLimit.toFixed(2)} kg ({Math.round(activeParams.operationalRangeLimit * 1000)} g)
+                              </div>
+                            )}
+                          </td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+                  <p className="text-[11px] italic text-text-muted leading-relaxed">
+                    *Nota operativa sobre resolución de balanza: Para equipos cuya división de escala sea d = 50 g (0,05 kg), se adoptará un límite operativo de Rango de 0,10 kg (100 g), equivalente a 2d, con el fin de evitar rechazos por redondeo digital.
+                  </p>
+                </div>
+
+                {/* Toma de decisión */}
+                <div className="space-y-2.5 pt-2 border-t border-border">
+                  <h4 className="text-xs font-extrabold uppercase tracking-wider text-primary dark:text-white">
+                    Registro y toma de decisión
+                  </h4>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/25 space-y-1">
+                      <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-500">
+                        <CheckCircle2 size={14} />
+                        <span>1. Resultado APROBADO (verde)</span>
+                      </div>
+                      <p className="text-[11px] text-text-muted leading-relaxed">
+                        Se cumplen simultáneamente <span className="font-mono font-semibold text-text-main">|Bi| ≤ {activeParams.positiveBiasTolerance.toFixed(2)} kg</span> y <span className="font-mono font-semibold text-text-main">R ≤ {activeParams.theoreticalRangeLimit.toFixed(2)} kg</span> (o {activeParams.operationalRangeLimit.toFixed(2)} kg si d = 50 g). La balanza queda habilitada para producir.
+                      </p>
+                    </div>
+                    <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/25 space-y-1">
+                      <div className="flex items-center gap-1.5 text-xs font-bold text-red-500">
+                        <AlertTriangle size={14} />
+                        <span>2. Resultado RECHAZADO (rojo)</span>
+                      </div>
+                      <p className="text-[11px] text-text-muted leading-relaxed">
+                        Uno o ambos parámetros superan el límite establecido. El operador deberá <strong className="text-text-main">detener la producción</strong>, notificar de inmediato al Supervisor de Expedición y solicitar la calibración a Mantenimiento / Instrumental antes de reanudar el despacho.
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex justify-end pt-1">
+                  <GlassButton type="button" onClick={() => setIsHelpOpen(false)} className="px-6 h-10">
+                    Entendido
+                  </GlassButton>
+                </div>
+              </GlassCard>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
 
       <ConfirmModal 
         isOpen={!!deletingId} 

@@ -356,6 +356,11 @@ export interface AlertNotification {
 
 export interface ScaleParameter {
   id: string;
+  baseTolerance?: number; // Tolerancia base T (kg), ej. 1.80
+  biasPercentage?: number; // % de T para Sesgo/BIAS, ej. 10
+  rangePercentage?: number; // % de T para Rango/Repetibilidad, ej. 5
+  scaleDivision?: number; // División de escala d (kg), ej. 0.05 (50 g -> 2d = 0.10 kg)
+  defaultPatternWeight?: number; // Peso patrón nominal P (kg), ej. 30
   positiveBiasTolerance: number;
   negativeBiasTolerance: number;
   positiveRangeTolerance: number;

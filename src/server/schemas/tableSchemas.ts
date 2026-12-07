@@ -573,6 +573,11 @@ export const TABLE_SCHEMAS: Record<string, TableSchema> = {
   PARAMETROS_BALANZAV2: {
     sheetHeaders: [
       "id",
+      "tolerancia_base",
+      "porcentaje_bias",
+      "porcentaje_rango",
+      "division_escala",
+      "peso_patron_default",
       "tolerancia_positiva_bias",
       "tolerancia_negativa_bias",
       "tolerancia_positiva_rango",
@@ -581,6 +586,11 @@ export const TABLE_SCHEMAS: Record<string, TableSchema> = {
     ],
     clientToSheet: {
       id: "id",
+      baseTolerance: "tolerancia_base",
+      biasPercentage: "porcentaje_bias",
+      rangePercentage: "porcentaje_rango",
+      scaleDivision: "division_escala",
+      defaultPatternWeight: "peso_patron_default",
       positiveBiasTolerance: "tolerancia_positiva_bias",
       negativeBiasTolerance: "tolerancia_negativa_bias",
       positiveRangeTolerance: "tolerancia_positiva_rango",
@@ -589,6 +599,11 @@ export const TABLE_SCHEMAS: Record<string, TableSchema> = {
     },
     sheetToClient: {
       id: "id",
+      tolerancia_base: "baseTolerance",
+      porcentaje_bias: "biasPercentage",
+      porcentaje_rango: "rangePercentage",
+      division_escala: "scaleDivision",
+      peso_patron_default: "defaultPatternWeight",
       tolerancia_positiva_bias: "positiveBiasTolerance",
       tolerancia_negativa_bias: "negativeBiasTolerance",
       tolerancia_positiva_rango: "positiveRangeTolerance",
